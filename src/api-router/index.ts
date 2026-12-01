@@ -1,18 +1,21 @@
-import { Router, Response } from 'express';
+import { Router } from 'express';
 
+import { sendData, withCodedExceptionHandler } from '../utils/express-helpers.js';
 import {
+  covalentCacheLimiter,
+  covalentCacheWalletLimiter,
   covalentLimiter,
   covalentWalletLimiter,
+  createMixedRateLimitCharge,
+  createMixedRateLimitMiddleware,
   createRateLimitMiddleware,
   everstakeLimiter,
   initializedLimiter,
   initializedWalletLimiter,
   lifiLimiter,
   txLimiter,
-  txWalletLimiter,
-  walletAddressKeyGenerator
-} from '../rateLimiter';
-import { withCodedExceptionHandler } from '../utils/express-helpers';
+  txWalletLimiter
+} from '../utils/rate-limiting.js';
 import {
   evmMultichainQueryParamsSchema,
   evmQueryParamsSchema,
@@ -21,14 +24,20 @@ import {
   swapRouteQuerySchema,
   swapTokensQuerySchema,
   lifiStatusQuerySchema,
-  route3SwapQuerySchema
-} from '../utils/schemas';
+  route3SwapQuerySchema,
+  covalentBalancesQueryParamsSchema
+} from '../utils/schemas.js';
 
-import { get3RouteEvmSwap, get3RouteEvmTokensWithPrices } from './3route-evm';
-import { fetchLastTransferTimestamp, fetchTransactions } from './alchemy';
-import { alchemyWalletRouter } from './alchemy-wallet';
-import { getEvmAccountActivity, getEvmBalances, getEvmCollectiblesMetadata, getEvmTokensMetadata } from './covalent';
-import { everstakeDashboardRequestsProxy, everstakeEthRequestsProxy, everstakeWalletRequestsProxy } from './everstake';
+import { get3RouteEvmSwap, get3RouteEvmTokensWithPrices } from './3route-evm/index.js';
+import { fetchLastTransferTimestamp, fetchTransactions } from './alchemy/index.js';
+import { alchemyWalletRouter } from './alchemy-wallet/index.js';
+import { collectiblesV2Router } from './collectibles-v2/index.js';
+import { getEvmAccountActivity, getEvmBalances, getEvmCollectiblesMetadata, getEvmTokensMetadata } from './covalent.js';
+import {
+  everstakeDashboardRequestsProxy,
+  everstakeEthRequestsProxy,
+  everstakeWalletRequestsProxy
+} from './everstake.js';
 import {
   fetchAllSwapRoutes,
   fetchSupportedSwapChainIds,
@@ -37,54 +46,45 @@ import {
   fetchTokensMetadataByChains,
   fetchStepTransaction,
   fetchSwapStatus
-} from './lifi';
+} from './lifi.js';
 
 export const apiRouter = Router();
 apiRouter.use('/alchemy', alchemyWalletRouter);
 
-const sendData = (data: any, res: Response<any, Record<string, any>>) => {
-  try {
-    res.status(200).json(JSON.parse(data));
-  } catch {
-    res.status(200).send(data);
-  }
-};
+const chargeCovalentRequest = createMixedRateLimitCharge(covalentLimiter, covalentWalletLimiter);
 
 apiRouter
   .get(
     '/balances',
-    createRateLimitMiddleware(covalentLimiter),
-    createRateLimitMiddleware(covalentWalletLimiter, walletAddressKeyGenerator),
+    createMixedRateLimitMiddleware(covalentCacheLimiter, covalentCacheWalletLimiter),
     withCodedExceptionHandler(async (req, res) => {
-      const { walletAddress, chainId } = await evmQueryParamsSchema.validate(req.query);
+      const { walletAddress, chainId, includeNfts } = await covalentBalancesQueryParamsSchema.validate(req.query);
 
-      sendData(await getEvmBalances(walletAddress, chainId), res);
+      sendData(await getEvmBalances(() => chargeCovalentRequest(req), walletAddress, chainId, includeNfts), res);
     })
   )
   .get(
     '/tokens-metadata',
-    createRateLimitMiddleware(covalentLimiter),
-    createRateLimitMiddleware(covalentWalletLimiter, walletAddressKeyGenerator),
+    createMixedRateLimitMiddleware(covalentCacheLimiter, covalentCacheWalletLimiter),
     withCodedExceptionHandler(async (req, res) => {
       const { walletAddress, chainId } = await evmQueryParamsSchema.validate(req.query);
 
-      sendData(await getEvmTokensMetadata(walletAddress, chainId), res);
+      sendData(await getEvmTokensMetadata(() => chargeCovalentRequest(req), walletAddress, chainId), res);
     })
   )
   .get(
     '/collectibles-metadata',
-    createRateLimitMiddleware(covalentLimiter),
-    createRateLimitMiddleware(covalentWalletLimiter, walletAddressKeyGenerator),
+    createMixedRateLimitMiddleware(covalentCacheLimiter, covalentCacheWalletLimiter),
     withCodedExceptionHandler(async (req, res) => {
       const { walletAddress, chainId } = await evmQueryParamsSchema.validate(req.query);
 
-      sendData(await getEvmCollectiblesMetadata(walletAddress, chainId), res);
+      sendData(await getEvmCollectiblesMetadata(() => chargeCovalentRequest(req), walletAddress, chainId), res);
     })
   )
+  .use('/collectibles-v2', collectiblesV2Router)
   .get(
     '/is-initialized',
-    createRateLimitMiddleware(initializedLimiter),
-    createRateLimitMiddleware(initializedWalletLimiter, walletAddressKeyGenerator),
+    createMixedRateLimitMiddleware(initializedLimiter, initializedWalletLimiter),
     withCodedExceptionHandler(async (req, res) => {
       const { walletAddress } = await evmMultichainQueryParamsSchema.validate(req.query);
       const { items: activityItems } = await getEvmAccountActivity(walletAddress);
@@ -103,8 +103,7 @@ apiRouter
   )
   .get(
     '/transactions/v2',
-    createRateLimitMiddleware(txLimiter),
-    createRateLimitMiddleware(txWalletLimiter, walletAddressKeyGenerator),
+    createMixedRateLimitMiddleware(txLimiter, txWalletLimiter),
     withCodedExceptionHandler(async (req, res) => {
       const { walletAddress, chainId, contractAddress, olderThanBlockHeight } =
         await evmQueryParamsTransactionsSchema.validate(req.query);
@@ -220,11 +219,17 @@ apiRouter
   .use('/everstake-wallet', createRateLimitMiddleware(everstakeLimiter), everstakeWalletRequestsProxy)
   .use('/everstake-dashboard', createRateLimitMiddleware(everstakeLimiter), everstakeDashboardRequestsProxy)
   .use('/everstake-eth-api', createRateLimitMiddleware(everstakeLimiter), everstakeEthRequestsProxy)
-  .get('/3route-tokens', async (_req, res) => {
-    sendData(await get3RouteEvmTokensWithPrices(), res);
-  })
-  .get('/3route-swap', async (req, res) => {
-    const { src, dst, amount, from, slippage, referrer, fee } = await route3SwapQuerySchema.validate(req.query);
+  .get(
+    '/3route-tokens',
+    withCodedExceptionHandler(async (_req, res) => {
+      sendData(await get3RouteEvmTokensWithPrices(), res);
+    })
+  )
+  .get(
+    '/3route-swap',
+    withCodedExceptionHandler(async (req, res) => {
+      const { src, dst, amount, from, slippage, referrer, fee } = await route3SwapQuerySchema.validate(req.query);
 
-    sendData(await get3RouteEvmSwap({ src, dst, amount, from, slippage, referrer, fee }), res);
-  });
+      sendData(await get3RouteEvmSwap({ src, dst, amount, from, slippage, referrer, fee }), res);
+    })
+  );

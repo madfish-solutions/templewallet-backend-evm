@@ -8,12 +8,12 @@ import {
 } from '@covalenthq/client-sdk';
 import memoizee from 'memoizee';
 
-import { COVALENT_ATTEMPTS, COVALENT_BACKOFF_DELAY, COVALENT_CONCURRENCY, COVALENT_RPS, EnvVars } from '../config';
-import { getCacheKey, withRedisCache } from '../utils/cache';
-import { CodedError } from '../utils/errors';
-import { createQueuedFetchJobs } from '../utils/queued-fetch-jobs';
+import { COVALENT_ATTEMPTS, COVALENT_BACKOFF_DELAY, COVALENT_CONCURRENCY, COVALENT_RPS, EnvVars } from '../config.js';
+import { getCacheKey, setCachedValue, withRedisCache } from '../utils/cache.js';
+import { CodedError } from '../utils/errors.js';
+import { createQueuedFetchJobs } from '../utils/queued-fetch-jobs.js';
 
-import { Serializable, toSerializable } from './utils';
+import { Serializable, toSerializable } from './utils.js';
 
 const client = new GoldRushClient(EnvVars.COVALENT_API_KEY, { enableRetry: false, threadCount: COVALENT_CONCURRENCY });
 
@@ -57,8 +57,18 @@ const CACHE_TTLS = {
   collectiblesMetadata: 60 * 60 * 24
 } as const;
 
-const getCovalentCacheKey = (name: CovalentQueueJobName, walletAddress: string, chainId?: number) =>
-  getCacheKey('covalent', [name, walletAddress.toLowerCase(), chainId]);
+const getCovalentCacheKey = (
+  name: CovalentQueueJobName,
+  walletAddress: string,
+  chainId?: number,
+  includeNfts?: boolean
+) =>
+  getCacheKey(
+    'covalent',
+    includeNfts === false
+      ? [name, walletAddress.toLowerCase(), chainId, 'false']
+      : [name, walletAddress.toLowerCase(), chainId]
+  );
 
 const fetchGoldrushSupportedChains = memoizee(
   async (): Promise<number[]> => {
@@ -184,25 +194,63 @@ const { fetch, queue } = createQueuedFetchJobs<CovalentQueueJobName, CovalentQue
 
 export const covalentRequestsQueue = queue;
 
-export const getEvmBalances = memoizeAsync((walletAddress: string, chainId: number) =>
-  withRedisCache(getCovalentCacheKey('balances', walletAddress, chainId), CACHE_TTLS.balances, () =>
-    fetch('balances', { walletAddress, chainId })
-  )
-);
+export const getEvmBalances = (
+  beforeCovalentRequest: () => Promise<void>,
+  walletAddress: string,
+  chainId: number,
+  includeNfts: boolean
+) => {
+  return withRedisCache(
+    getCovalentCacheKey('balances', walletAddress, chainId, includeNfts),
+    CACHE_TTLS.balances,
+    async () => {
+      await beforeCovalentRequest();
 
-export const getEvmTokensMetadata = memoizeAsync((walletAddress: string, chainId: number) =>
-  withRedisCache(getCovalentCacheKey('tokensMetadata', walletAddress, chainId), CACHE_TTLS.tokensMetadata, () =>
-    fetch('tokensMetadata', { walletAddress, chainId })
-  )
-);
+      if (includeNfts) return fetch('balances', { walletAddress, chainId });
 
-export const getEvmCollectiblesMetadata = memoizeAsync((walletAddress: string, chainId: number) =>
-  withRedisCache(
+      const tokens = await fetch('tokensMetadata', { walletAddress, chainId });
+      await setCachedValue(
+        getCovalentCacheKey('tokensMetadata', walletAddress, chainId),
+        tokens,
+        CACHE_TTLS.tokensMetadata
+      );
+
+      return tokens;
+    }
+  );
+};
+
+export const getEvmTokensMetadata = (
+  beforeCovalentRequest: () => Promise<void>,
+  walletAddress: string,
+  chainId: number
+) => {
+  return withRedisCache(
+    getCovalentCacheKey('tokensMetadata', walletAddress, chainId),
+    CACHE_TTLS.tokensMetadata,
+    async () => {
+      await beforeCovalentRequest();
+
+      return fetch('tokensMetadata', { walletAddress, chainId });
+    }
+  );
+};
+
+export const getEvmCollectiblesMetadata = (
+  beforeCovalentRequest: () => Promise<void>,
+  walletAddress: string,
+  chainId: number
+) => {
+  return withRedisCache(
     getCovalentCacheKey('collectiblesMetadata', walletAddress, chainId),
     CACHE_TTLS.collectiblesMetadata,
-    () => fetch('collectiblesMetadata', { walletAddress, chainId })
-  )
-);
+    async () => {
+      await beforeCovalentRequest();
+
+      return fetch('collectiblesMetadata', { walletAddress, chainId });
+    }
+  );
+};
 
 export const getEvmAccountActivity = memoizeAsync((walletAddress: string) =>
   withRedisCache(getCovalentCacheKey('accountActivity', walletAddress), CACHE_TTLS.accountActivity, () =>
