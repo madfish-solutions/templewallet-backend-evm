@@ -76,7 +76,8 @@ export const EXCLUDED_INTERNAL_CATEGORY = new Set<string>([
 
 export const ETH_TOKEN_SLUG = 'eth' as const;
 export const TR_PSEUDO_LIMIT = 50;
-export const APPROVALS_REQUESTS_LIMIT_PER_TXS_REQUEST = 3;
+export const APPROVALS_REQUESTS_LIMIT_PER_TXS_REQUEST = 25;
+export const GET_LOGS_MAX_BLOCK_RANGE = 10_000;
 export const CACHE_TTLS = {
   transactions: 10,
   lastTransferTimestamp: 10,
