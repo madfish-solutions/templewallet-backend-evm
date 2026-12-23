@@ -122,18 +122,21 @@ export const createQueuedFetchJobs = <
 
       return (await job.waitUntilFinished(queueEvents)) as Outputs[N];
     } catch (e) {
-      if (e instanceof Error) {
-        try {
-          const parsedMessage = JSON.parse(e.message);
-          if (parsedMessage.code && parsedMessage.message) {
-            throw new CodedError(parsedMessage.code, parsedMessage.message);
-          }
-        } catch {}
-      }
-
-      throw e;
+      throw parseSerializedCodedError(e) ?? e;
     }
   };
 
   return { fetch, queue, worker, queueEvents };
 };
+
+function parseSerializedCodedError(error: unknown) {
+  if (!(error instanceof Error)) return undefined;
+
+  try {
+    const { code, message } = JSON.parse(error.message);
+
+    return Number.isInteger(code) && typeof message === 'string' ? new CodedError(code, message) : undefined;
+  } catch {
+    return undefined;
+  }
+}
