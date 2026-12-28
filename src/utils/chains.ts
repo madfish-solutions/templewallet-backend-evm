@@ -116,7 +116,6 @@ const withRpcUrls = <C extends ViemChains.Chain>(chain: C, rpcUrls: string[]): C
 
 export const KNOWN_VIEM_CHAINS = {
   1: withRpcUrls(ViemChains.mainnet, [
-    `https://eth-rpc.kolibr.io?api_key=29eef2f0-e88c-443b-a140-333cf76631dd&rev_recv=0x3d7F458494A020dB3280e6f1C182B6b69862ce25`,
     'https://ethereum-rpc.publicnode.com',
     'https://cloudflare-eth.com',
     'https://eth.llamarpc.com',
@@ -135,7 +134,6 @@ export const KNOWN_VIEM_CHAINS = {
   30: ViemChains.rootstock,
   31: ViemChains.rootstockTestnet,
   56: withRpcUrls(ViemChains.bsc, [
-    `https://bsc.kolibr.io?api_key=29eef2f0-e88c-443b-a140-333cf76631dd&rev_recv=0x3d7F458494A020dB3280e6f1C182B6b69862ce25`,
     'https://bsc-rpc.publicnode.com',
     'https://binance.llamarpc.com',
     'https://bsc.drpc.org',
@@ -193,7 +191,6 @@ export const KNOWN_VIEM_CHAINS = {
   7001: ViemChains.zetachainAthensTestnet,
   8333: ViemChains.b3,
   8453: withRpcUrls(ViemChains.base, [
-    `https://base.kolibr.io?api_key=29eef2f0-e88c-443b-a140-333cf76631dd&rev_recv=0x3d7F458494A020dB3280e6f1C182B6b69862ce25`,
     'https://base-rpc.publicnode.com',
     'https://base.llamarpc.com',
     'https://base.drpc.org',
